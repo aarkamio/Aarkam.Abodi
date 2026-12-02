@@ -14,8 +14,8 @@ set -Eeuo pipefail
 
 ABODI_RELEASE_VERSION="1.0.4"
 REQUIRED_ROKKA_MIN_VERSION="1.0.2"
-REQUIRED_KDOUJA_SAT_VERSION="1.0.2"
-REQUIRED_KDOUJA_SDK_VERSION="1.0.1"
+REQUIRED_KDOUJA_SAT_VERSION="1.0.4"
+REQUIRED_KDOUJA_SDK_VERSION="1.0.5"
 REQUIRED_KDOUJA_PRIM_VERSION="1.0.6"
 REQUIRED_AM_CLI_MIN_VERSION="1.0.2"
 
@@ -43,9 +43,10 @@ ENROLLMENT_TOKEN=""
 ENROLLMENT_TOKEN_FILE=""
 API_KEY=""
 MASTER_KEY_FILE=""
+LICENSE_FILE=""
 BINARY_SOURCE=""
 STORAGE_MODE="Embedded"
-KDOUJA_ENDPOINT="http://127.0.0.1:57771"
+KDOUJA_ENDPOINT="http://127.0.0.1:7777"
 ALLOW_OS_PARTITION="false"
 ENABLE_DIRECT_IO="true"
 SKIP_SYSCTL="false"
@@ -54,9 +55,6 @@ SKIP_START="false"
 RUN_AS_ROOT="false"
 OFFLINE_MODE="false"
 CHECK_ONLY="false"
-
-# Official Aarkam Root Public Key DER Hex (matches SovereignLicenseVerifier.OfficialAarkamRootPublicKeyBytes)
-AARKAM_ROOT_PUBKEY_HEX="30820222300d06092a864886f70d01010105000382020f003082020a0282020100c28d6915054cc67e5887a6e1035a376db57ce290e7a45455d4e823d2a34396dc5f155071c90e95cbe429f7177b7b35a3f033e4509f65ee30c4a40f170dbc2136257b39399cdce4a7faea53cc49e530716b54150273e2cb76e855c83616125ab18d65511562512712c931acf69811693bceb7c2421db772443ec6c00be49dd117588358a5ada90923a207d9dbce920c412645127c7283aa6957e295e1fbe7f2d8649b0d151b2eff5b25aff3eb5ced8726e65a2b160fae20b56787c42f30708a725bc965bea654078dd7e53bc245a7eef6175bd6b6d25acf38b24d481562cf25b9ec12f21e39e8c558c1587d9e18444974c4c34c772a142233b9b70ff23520b197a48a3e052c1de329bb39dee2b780593282c11af3b8d8d8b5bb2afb019f605a907e2b236eb4d28d9b795c0db1271966d9bad45373179ce223c6e7c39cb0d58d912006cadc578ccf0675e8fb4725ec2e7420425f14e1a31b9472ca4875579a04c0b0942380937cb0a20fdbe18c66fb0f30083b0925bed4ac3ffc9fd9a47ba95940587c3cec8802d78b02ebf1dae73608b971a165f0dfb17ad59072d81de07ef242870e23c51060243e6be59d8c783c65aa11e2f751e514a800cf04e0284ca6d6602ec84d16a134cb3291eb8ca4a49ae852f73f8dde798508b08185f645d38d1fd01811f35c23cf16a6ad0281d3e4c3383f246b06849c7450a7af987563309f81090203010001"
 
 # ------------------------------------------------------------------------------
 # Output Formatting Helpers
@@ -127,24 +125,45 @@ extract_node_code_from_file() {
 }
 
 # ------------------------------------------------------------------------------
-# Helper: Compute Deterministic Node Footprint (ARK-FP-* & hw_*)
+# Helper: Query Compiled Abodi Binary for Canonical Node Fingerprint
+# All cryptographic fingerprinting stays strictly inside compiled Aarkam binaries.
 # ------------------------------------------------------------------------------
 NODE_FOOTPRINT_COMBINED=""
 NODE_HARDWARE_SUMMARY=""
+
+resolve_abodi_binary_fingerprint() {
+    local candidate fp
+    for candidate in \
+        "${INSTALL_DIR:-}/Abodi" \
+        "${SCRIPT_DIR:-}/Abodi" \
+        "${SCRIPT_DIR:-}/linux/Abodi" \
+        "${BINARY_SOURCE_DIR:-}/Abodi"; do
+        if [[ -n "${candidate}" && -x "${candidate}" ]]; then
+            fp="$("${candidate}" --fingerprint 2>/dev/null | head -n1 | tr -d '\r\n' || true)"
+            if [[ "${fp}" == ARK-* ]]; then
+                printf "%s" "${fp}"
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
 
 compute_node_footprint() {
     local os_desc="${1:-Linux}"
     local total_ram_mb="${2:-0}"
     local disk_count="${3:-0}"
 
-    local host_raw
-    host_raw="$(hostname 2>/dev/null || echo "${HOST_SHORT}")"
-    local host_upper="${host_raw^^}"
     local logical_threads
     logical_threads="$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)"
     local os_arch="X64"
+    case "$(uname -m 2>/dev/null || echo x86_64)" in
+        aarch64|arm64) os_arch="Arm64" ;;
+        i386|i686)     os_arch="X86" ;;
+        armv7*)        os_arch="Arm" ;;
+        *)             os_arch="X64" ;;
+    esac
 
-    # Extract CPU model name and physical core count from /proc/cpuinfo / lscpu
     local cpu_model="x64 Processor"
     if [[ -f /proc/cpuinfo ]]; then
         local detected_model
@@ -178,57 +197,11 @@ compute_node_footprint() {
         mounted_vols="$(df -P -x tmpfs -x devtmpfs -x squashfs -x overlay 2>/dev/null | awk 'NR>1 && $1 ~ /^\// {count++} END {print count+0}' || echo 1)"
     fi
 
-    # 1. Abodi Enrollment Hardware Fingerprint (hw_<24-hex>)
-    local raw_enroll="${host_raw}|${os_desc}|${os_arch}|${logical_threads}"
-    local enroll_hex=""
-    if command -v sha256sum >/dev/null 2>&1; then
-        enroll_hex="$(printf "%s" "${raw_enroll}" | sha256sum | awk '{print substr($1,1,24)}')"
-    elif command -v openssl >/dev/null 2>&1; then
-        enroll_hex="$(printf "%s" "${raw_enroll}" | openssl dgst -sha256 | awk '{print substr($NF,1,24)}')"
-    else
-        enroll_hex="000000000000000000000000"
+    local ark_fp
+    ark_fp="$(resolve_abodi_binary_fingerprint || true)"
+    if [[ -z "${ark_fp}" ]]; then
+        ark_fp="(Available after binary install — run: ${INSTALL_DIR:-/opt/abodi}/Abodi --fingerprint)"
     fi
-    local abodi_hw_fp="hw_${enroll_hex,,}"
-
-    # 2. Machine ID & Primary Physical MAC (matches ClusterHardwareProfiler)
-    local machine_id="${host_raw}-AARKAM-HOST"
-    if [[ -f /etc/machine-id ]]; then
-        machine_id="$(tr -d '[:space:]' < /etc/machine-id)"
-    elif [[ -f /var/lib/dbus/machine-id ]]; then
-        machine_id="$(tr -d '[:space:]' < /var/lib/dbus/machine-id)"
-    elif [[ -f /sys/class/dmi/id/product_uuid ]]; then
-        machine_id="$(tr -d '[:space:]' < /sys/class/dmi/id/product_uuid)"
-    fi
-
-    local primary_mac="00155D000001"
-    for net_dev in /sys/class/net/*; do
-        local dev_name
-        dev_name="$(basename "${net_dev}")"
-        if [[ "${dev_name}" == "lo" || "${dev_name}" == tun* || "${dev_name}" == tap* ]]; then
-            continue
-        fi
-        local operstate
-        operstate="$(cat "${net_dev}/operstate" 2>/dev/null || echo "down")"
-        if [[ "${operstate}" == "up" || "${operstate}" == "unknown" ]]; then
-            local raw_mac
-            raw_mac="$(tr -d ':\n\r ' < "${net_dev}/address" 2>/dev/null | tr '[:lower:]' '[:upper:]' || true)"
-            if [[ -n "${raw_mac}" && "${raw_mac}" != "000000000000" ]]; then
-                primary_mac="${raw_mac}"
-                break
-            fi
-        fi
-    done
-
-    # 3. Sovereign Hardware Footprint (ARK-FP-XXXXXXXX-XXXXXXXX-XXXXXXXX)
-    local profile_payload="${host_upper}|${logical_threads}|${os_arch}|${machine_id}|${primary_mac}"
-    local ark_hex=""
-    if command -v openssl >/dev/null 2>&1; then
-        ark_hex="$(printf "%s" "${profile_payload}" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:${AARKAM_ROOT_PUBKEY_HEX}" 2>/dev/null | awk '{print toupper($NF)}' || true)"
-    fi
-    if [[ -z "${ark_hex}" || "${#ark_hex}" -lt 24 ]]; then
-        ark_hex="$(printf "%s" "${profile_payload}" | sha256sum | awk '{print toupper($1)}')"
-    fi
-    local ark_fp="ARK-FP-${ark_hex:0:8}-${ark_hex:8:8}-${ark_hex:16:8}"
 
     local cpu_topology="${phys_cores} Cores, ${os_arch}"
     if [[ "${phys_cores}" != "${logical_threads}" ]]; then
@@ -240,8 +213,8 @@ compute_node_footprint() {
         disk_topology="${disk_count} Physical Disk(s) (${mounted_vols} Mounted Volumes)"
     fi
 
-    NODE_FOOTPRINT_COMBINED="${ark_fp} (${abodi_hw_fp})"
-    NODE_HARDWARE_SUMMARY="${cpu_model} (${cpu_topology}) | ${total_ram_mb} MB (${total_ram_gb} GB) RAM | ${disk_topology} | MAC: ${primary_mac}"
+    NODE_FOOTPRINT_COMBINED="${ark_fp}"
+    NODE_HARDWARE_SUMMARY="${cpu_model} (${cpu_topology}) | ${total_ram_mb} MB (${total_ram_gb} GB) RAM | ${disk_topology}"
 }
 
 usage() {
@@ -259,6 +232,7 @@ Options:
   --token-file <path>        Path to file containing the single-use enrollment token (scrubbed after bootstrap)
   --api-key <key>            Optional static or cluster-signed (AK1.*) node authentication key
   --master-key-file <path>   Optional path to restricted 256-bit Kdouja cluster master key file
+  --license-file <path>      Optional path to Aarkam-signed Kdouja activation bundle (.arklic / .arkbundle)
   --source <path>            Path to pre-published Abodi binaries, release .zip archive, or repository root
   --install-dir <path>       Target installation directory (default: ${INSTALL_DIR})
   --storage-dir <path>       Primary storage mount directory (default: ${STORAGE_DIR})
@@ -270,6 +244,7 @@ Options:
   --run-as-root              Run systemd service as root instead of dedicated '${SERVICE_USER}' account
   --skip-sysctl              Skip Linux kernel and NVMe I/O scheduler tuning
   --skip-firewall            Skip UFW / firewalld port configuration
+  --skip-hosts-entry         Skip adding a local /etc/hosts entry for an unresolved .aarkam Coordinator host
   --skip-start               Configure and enable systemd unit without starting it immediately
   --offline                  Air-gapped mode: skip apt/dnf/dotnet online downloads if tools/binaries exist
   --check-only               Run pre-flight system requirements, version compatibility & Node Footprint checks only
@@ -290,6 +265,7 @@ while [[ $# -gt 0 ]]; do
         --token-file)         ENROLLMENT_TOKEN_FILE="$2"; shift 2 ;;
         --api-key)            API_KEY="$2"; shift 2 ;;
         --master-key-file)    MASTER_KEY_FILE="$2"; shift 2 ;;
+        --license-file)       LICENSE_FILE="$2"; shift 2 ;;
         --source|--source-path) BINARY_SOURCE="$2"; shift 2 ;;
         --install-dir)        INSTALL_DIR="$2"; shift 2 ;;
         --storage-dir)        STORAGE_DIR="$2"; shift 2 ;;
@@ -300,6 +276,7 @@ while [[ $# -gt 0 ]]; do
         --run-as-root)        RUN_AS_ROOT="true"; shift ;;
         --skip-sysctl)        SKIP_SYSCTL="true"; shift ;;
         --skip-firewall)      SKIP_FIREWALL="true"; shift ;;
+        --skip-hosts-entry)   SKIP_HOSTS_ENTRY="true"; shift ;;
         --skip-start)         SKIP_START="true"; shift ;;
         --start-service|--start-services) SKIP_START="false"; shift ;;
         --offline)            OFFLINE_MODE="true"; shift ;;
@@ -427,7 +404,7 @@ fi
 log_info "Validating Aarkam V2 Ecosystem Version Compatibility Matrix:"
 echo "  • Aarkam Abodi Node Daemon   : v${ABODI_RELEASE_VERSION}-GA (V-${ABODI_RELEASE_VERSION}) | Service: ${SERVICE_NAME}"
 echo "  • Aarkam Rokka Coordinator   : >= v${REQUIRED_ROKKA_MIN_VERSION} (Rokka.Contracts ${REQUIRED_ROKKA_MIN_VERSION}, mTLS :57774)"
-echo "  • Aarkam Kdouja SAT Daemon   : v${REQUIRED_KDOUJA_SAT_VERSION} (kdoujad :57771) | Mode: ${STORAGE_MODE}"
+echo "  • Aarkam Kdouja SAT Daemon   : v${REQUIRED_KDOUJA_SAT_VERSION} (kdoujad :57777 | :7777) | Mode: ${STORAGE_MODE}"
 echo "  • Aarkam.Kdouja.SDK Suite    : v${REQUIRED_KDOUJA_SDK_VERSION} (Primitives v${REQUIRED_KDOUJA_PRIM_VERSION}, Engine v2.0.0)"
 echo "  • Aarkam AM Fleet CLI        : >= v${REQUIRED_AM_CLI_MIN_VERSION}"
 echo "  • Zero-Trust SPIFFE Domain   : spiffe://${TRUST_DOMAIN}/node/${NODE_CODE}"
@@ -623,7 +600,8 @@ if [[ "${CHECK_ONLY}" == "true" ]]; then
     echo -e "${GREEN}==============================================================================${NC}"
     echo "  Service Name:         ${SERVICE_NAME}"
     echo "  Node Code:            ${NODE_CODE} (${NODE_CODE_SOURCE})"
-    echo "  Node Footprint:       ${NODE_FOOTPRINT_COMBINED}"
+    compute_node_footprint "Linux ${KERNEL_REL}" "${TOTAL_MEM_MB}" "${DISK_COUNT}"
+echo "  Node Footprint:       ${NODE_FOOTPRINT_COMBINED}"
     echo "  Hardware Footprint:   ${NODE_HARDWARE_SUMMARY}"
     echo "  Rokka Coordinator:    ${ROKKA_URL}"
     echo "  SPIFFE Trust Domain:  ${TRUST_DOMAIN} (spiffe://${TRUST_DOMAIN}/node/${NODE_CODE})"
@@ -778,6 +756,20 @@ if [[ -n "${MASTER_KEY_FILE}" ]]; then
     EXTRA_AGENT_FIELDS="${EXTRA_AGENT_FIELDS},"$'\n'"    \"MasterKeyFile\": \"${MASTER_KEY_FILE}\""
 fi
 
+INSTALLED_LICENSE_BUNDLE_PATH=""
+if [[ -n "${LICENSE_FILE}" ]]; then
+    if [[ ! -f "${LICENSE_FILE}" ]]; then
+        log_err "Kdouja license activation bundle not found: '${LICENSE_FILE}'"
+        exit 1
+    fi
+    mkdir -p "${SECURITY_DIR}"
+    INSTALLED_LICENSE_BUNDLE_PATH="${SECURITY_DIR}/$(basename "${LICENSE_FILE}")"
+    cp -f "${LICENSE_FILE}" "${INSTALLED_LICENSE_BUNDLE_PATH}"
+    chown "${SERVICE_USER}:${SERVICE_GROUP}" "${INSTALLED_LICENSE_BUNDLE_PATH}" 2>/dev/null || true
+    chmod 0640 "${INSTALLED_LICENSE_BUNDLE_PATH}"
+    log_ok "Staged Kdouja activation bundle to '${INSTALLED_LICENSE_BUNDLE_PATH}'."
+fi
+
 cat > "${CONFIG_DIR}/appsettings.Production.json" <<EOF
 {
   "SerilogConfig": {
@@ -836,7 +828,8 @@ cat > "${CONFIG_DIR}/appsettings.Production.json" <<EOF
       "BaseDirectory": "${KDOUJA_BASE_DIR}",
       "EnableDirectIO": ${ENABLE_DIRECT_IO},
       "PageSizeBytes": 4096,
-      "EnableWalFsync": true
+      "EnableWalFsync": true,
+      "LicenseBundlePath": "${INSTALLED_LICENSE_BUNDLE_PATH}"
     },
     "Standalone": {
       "Endpoint": "${KDOUJA_ENDPOINT}",
@@ -898,6 +891,35 @@ EOF
         fi
     done
     log_ok "Applied sysctl parameters and NVMe queue scheduler optimizations."
+fi
+
+# ------------------------------------------------------------------------------
+# Step 8.5: Verify / Provision Coordinator Hostname Resolution
+# ------------------------------------------------------------------------------
+ROKKA_HOST="$(echo "${ROKKA_URL}" | sed -E 's|^https?://||; s|/.*$||; s|:[0-9]+$||')"
+ROKKA_PORT="$(echo "${ROKKA_URL}" | sed -nE 's|^https?://[^/:]+:([0-9]+).*$|\1|p')"
+ROKKA_PORT="${ROKKA_PORT:-57774}"
+
+if [[ -n "${ROKKA_HOST}" && "${ROKKA_HOST}" != "localhost" && ! "${ROKKA_HOST}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    if ! getent hosts "${ROKKA_HOST}" >/dev/null 2>&1; then
+        LOCAL_COORD_UP="false"
+        if (echo >/dev/tcp/127.0.0.1/"${ROKKA_PORT}") >/dev/null 2>&1; then
+            LOCAL_COORD_UP="true"
+        fi
+
+        if [[ "${SKIP_HOSTS_ENTRY:-false}" == "false" && "${LOCAL_COORD_UP}" == "true" && "${ROKKA_HOST}" == *.aarkam ]]; then
+            if ! grep -Eq "^[[:space:]]*[^#].*[[:space:]]${ROKKA_HOST}([[:space:]]|$)" /etc/hosts 2>/dev/null; then
+                HOSTS_LINE="127.0.0.1 ${ROKKA_HOST} # Aarkam Rokka Coordinator"
+                echo "${HOSTS_LINE}" >> /etc/hosts
+                log_ok "Detected local Rokka Coordinator on 127.0.0.1:${ROKKA_PORT}; added /etc/hosts entry: ${HOSTS_LINE}"
+            fi
+        else
+            log_warn "Coordinator hostname '${ROKKA_HOST}' does not currently resolve in DNS or /etc/hosts."
+            log_warn "Aarkam.Abodi will skip heartbeats (node stays Offline) until you map '${ROKKA_HOST}' to the Coordinator IP in DNS or /etc/hosts (or re-run with --rokka-url https://<COORDINATOR_IP>:${ROKKA_PORT})."
+        fi
+    else
+        log_ok "Verified Coordinator hostname resolution for '${ROKKA_HOST}'."
+    fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -1034,6 +1056,7 @@ echo -e "${GREEN} Rokka Abodi Node Agent (v${ABODI_RELEASE_VERSION}-GA) Installa
 echo -e "${GREEN}==============================================================================${NC}"
 echo "  Service Name:         ${SERVICE_NAME}"
 echo "  Node Code:            ${NODE_CODE} (${NODE_CODE_SOURCE})"
+compute_node_footprint "Linux ${KERNEL_REL}" "${TOTAL_MEM_MB}" "${DISK_COUNT}"
 echo "  Node Footprint:       ${NODE_FOOTPRINT_COMBINED}"
 echo "  Hardware Footprint:   ${NODE_HARDWARE_SUMMARY}"
 echo "  Rokka Coordinator:    ${ROKKA_URL}"

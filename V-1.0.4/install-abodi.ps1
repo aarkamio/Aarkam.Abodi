@@ -13,7 +13,7 @@
     - Resolves NodeCode from CLI (-NodeCode), existing appsettings.Production.json / appsettings.json, or
       auto-generates a 15-character standard alphanumeric code formatted as 4-4-5
       (XXXX-XXXX-XXXXX, >=1 digit 0-9 in every part) and persists it to appsettings.json & appsettings.Production.json.
-    - Computes and prints the deterministic Node Footprint (ARK-FP-XXXXXXXX-XXXXXXXX-XXXXXXXX & hw_<24-hex>)
+    - Computes and prints the deterministic Node Footprint (ARK-{15-char-Base36}-XXXXXXXX-XXXXXXXX-XXXXXXXX)
       and hardware resource footprint (CPU Model, Physical Cores / Logical Threads, Physical RAM, Physical Disks / Volumes, Primary MAC).
     - Validates 64-bit (x64) architecture, Administrator privileges, Windows OS build, WMI/CIM Storage Management
       subsystem (MSFT_PhysicalDisk), Windows Time Service (w32time), RAM (>= 2 GB), and disk free space (>= 10 GB outbox).
@@ -77,6 +77,9 @@
 .PARAMETER SkipFirewall
     Switch to skip Windows Defender Firewall rule creation.
 
+.PARAMETER SkipHostsEntry
+    Switch to skip automatically adding a local hosts file entry when -RokkaUrl uses an unresolved .aarkam hostname and a local Coordinator is detected.
+
 .PARAMETER CheckOnly
     Switch to run pre-flight system requirements, version compatibility, NodeCode, and Node Footprint checks without modifying the system.
 
@@ -96,18 +99,20 @@ param(
     [string]$TokenFile = "",
     [string]$ApiKey = "",
     [string]$MasterKeyFile = "",
+    [string]$LicenseFile = "",
     [string]$SourcePath = "",
     [string]$InstallDir = "C:\Program Files\Aarkam\Abodi",
     [string]$StorageDir = "",
     [ValidateSet("Embedded", "Standalone")]
     [Alias("KdoujaMode")]
     [string]$StorageMode = "Embedded",
-    [string]$KdoujaEndpoint = "http://127.0.0.1:57771",
+    [string]$KdoujaEndpoint = "http://127.0.0.1:7777",
     [switch]$AllowOsPartition,
     [switch]$DisableDirectIO,
     [switch]$StartService,
     [switch]$SkipStartService,
     [switch]$SkipFirewall,
+    [switch]$SkipHostsEntry,
     [switch]$CheckOnly
 )
 
@@ -117,8 +122,8 @@ $ServiceName               = "Aarkam.Abodi"
 $LegacyServiceName         = "Rokka.Abodi.Agent"
 $AbodiReleaseVersion       = "1.0.4"
 $RequiredRokkaMinVersion   = "1.0.2"
-$RequiredKdoujaSatVersion  = "1.0.2"
-$RequiredKdoujaSdkVersion  = "1.0.1"
+$RequiredKdoujaSatVersion  = "1.0.4"
+$RequiredKdoujaSdkVersion  = "1.0.5"
 $RequiredKdoujaPrimVersion = "1.0.6"
 $RequiredAmCliMinVersion   = "1.0.2"
 $RequiredDotNetMajor       = 10
@@ -438,102 +443,67 @@ public static int GetPhysicalCoreCount() {
 }
 
 # ------------------------------------------------------------------------------
-# Helper: Compute Deterministic Node Footprint (ARK-FP-* & hw_*)
+# Helper: Query Compiled Abodi Binary for Canonical Node Fingerprint
+# All cryptographic fingerprinting stays strictly inside compiled Aarkam binaries.
 # ------------------------------------------------------------------------------
-function Get-AbodiNodeFootprint {
+function Resolve-AbodiBinaryFingerprint {
     param(
-        [hashtable]$HwSpecs
+        [string[]]$CandidatePaths = @()
     )
 
-    $machineName = [System.Environment]::MachineName
-    $procCount   = $HwSpecs.LogicalThreads
+    foreach ($candidate in $CandidatePaths) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
+        if (Test-Path $candidate -PathType Leaf) {
+            try {
+                if ($candidate.EndsWith('.dll', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $out = (& dotnet $candidate --fingerprint 2>$null | Select-Object -First 1)
+                } else {
+                    $out = (& $candidate --fingerprint 2>$null | Select-Object -First 1)
+                }
+                if (-not [string]::IsNullOrWhiteSpace($out) -and $out.Trim().StartsWith('ARK-', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return $out.Trim()
+                }
+            } catch { }
+        }
+    }
+    return $null
+}
+
+function Get-AbodiNodeFootprint {
+    param(
+        [hashtable]$HwSpecs,
+        [string[]]$BinaryCandidates = @()
+    )
+
+    $procCount   = [System.Environment]::ProcessorCount
     $physCores   = $HwSpecs.PhysicalCores
     $cpuModel    = $HwSpecs.CpuModel
     $totalRamMB  = $HwSpecs.TotalRamMB
     $totalRamGB  = $HwSpecs.TotalRamGB
     $physDisks   = $HwSpecs.PhysicalDisks
     $fixedVols   = $HwSpecs.FixedVolumes
-    $osArch      = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToUpperInvariant()
-    $osDesc      = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
-    if ([string]::IsNullOrWhiteSpace($osDesc)) { $osDesc = $HwSpecs.OsCaption }
+    $osArch      = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 
-    # 1. Abodi Enrollment Hardware Fingerprint (matches NodeEnrollmentBootstrapWorker.ComputeLocalHardwareFingerprint)
-    $rawEnrollIdentity = "$machineName|$osDesc|$osArch|$procCount"
-    $sha256 = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $enrollHash = $sha256.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($rawEnrollIdentity))
-    } finally {
-        $sha256.Dispose()
+    $searchPaths = [System.Collections.Generic.List[string]]::new()
+    foreach ($p in $BinaryCandidates) { if (-not [string]::IsNullOrWhiteSpace($p)) { $searchPaths.Add($p) } }
+    if (-not [string]::IsNullOrWhiteSpace($InstallDir)) {
+        $searchPaths.Add((Join-Path $InstallDir "Abodi.exe"))
+        $searchPaths.Add((Join-Path $InstallDir "Abodi.dll"))
     }
-    $hwHex = ([System.BitConverter]::ToString($enrollHash, 0, 12) -replace '-', '').ToLowerInvariant()
-    $abodiHwFp = "hw_$hwHex"
-
-    # 2. Primary Physical MAC Address (matches ClusterHardwareProfiler.GetPrimaryMacAddress)
-    $primaryMac = "00155D000001"
-    try {
-        $nics = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
-        foreach ($nic in $nics) {
-            if ($nic.OperationalStatus -eq [System.Net.NetworkInformation.OperationalStatus]::Up -and
-                $nic.NetworkInterfaceType -ne [System.Net.NetworkInformation.NetworkInterfaceType]::Loopback -and
-                $nic.NetworkInterfaceType -ne [System.Net.NetworkInformation.NetworkInterfaceType]::Tunnel) {
-                $addrBytes = $nic.GetPhysicalAddress().GetAddressBytes()
-                if ($null -ne $addrBytes -and $addrBytes.Length -gt 0) {
-                    $primaryMac = ([System.BitConverter]::ToString($addrBytes) -replace '-', '').ToUpperInvariant()
-                    break
-                }
-            }
-        }
-    } catch { }
-
-    # 3. Aarkam Sovereign Hardware Footprint (matches ClusterHardwareProfiler.GetClusterFingerprint)
-    $officialRootPubKey = [byte[]]@(
-        0x30, 0x82, 0x02, 0x22, 0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01,
-        0x01, 0x05, 0x00, 0x03, 0x82, 0x02, 0x0F, 0x00, 0x30, 0x82, 0x02, 0x0A, 0x02, 0x82, 0x02, 0x01,
-        0x00, 0xC2, 0x8D, 0x69, 0x15, 0x05, 0x4C, 0xC6, 0x7E, 0x58, 0x87, 0xA6, 0xE1, 0x03, 0x5A, 0x37,
-        0x6D, 0xB5, 0x7C, 0xE2, 0x90, 0xE7, 0xA4, 0x54, 0x55, 0xD4, 0xE8, 0x23, 0xD2, 0xA3, 0x43, 0x96,
-        0xDC, 0x5F, 0x15, 0x50, 0x71, 0xC9, 0x0E, 0x95, 0xCB, 0xE4, 0x29, 0xF7, 0x17, 0x7B, 0x7B, 0x35,
-        0xA3, 0xF0, 0x33, 0xE4, 0x50, 0x9F, 0x65, 0xEE, 0x30, 0xC4, 0xA4, 0x0F, 0x17, 0x0D, 0xBC, 0x21,
-        0x36, 0x25, 0x7B, 0x39, 0x39, 0x9C, 0xDC, 0xE4, 0xA7, 0xFA, 0xEA, 0x53, 0xCC, 0x49, 0xE5, 0x30,
-        0x71, 0x6B, 0x54, 0x15, 0x02, 0x73, 0xE2, 0xCB, 0x76, 0xE8, 0x55, 0xC8, 0x36, 0x16, 0x12, 0x5A,
-        0xB1, 0x8D, 0x65, 0x51, 0x15, 0x62, 0x51, 0x27, 0x12, 0xC9, 0x31, 0xAC, 0xF6, 0x98, 0x11, 0x69,
-        0x3B, 0xCE, 0xB7, 0xC2, 0x42, 0x1D, 0xB7, 0x72, 0x44, 0x3E, 0xC6, 0xC0, 0x0B, 0xE4, 0x9D, 0xD1,
-        0x17, 0x58, 0x83, 0x58, 0xA5, 0xAD, 0xA9, 0x09, 0x23, 0xA2, 0x07, 0xD9, 0xDB, 0xCE, 0x92, 0x0C,
-        0x41, 0x26, 0x45, 0x12, 0x7C, 0x72, 0x83, 0xAA, 0x69, 0x57, 0xE2, 0x95, 0xE1, 0xFB, 0xE7, 0xF2,
-        0xD8, 0x64, 0x9B, 0x0D, 0x15, 0x1B, 0x2E, 0xFF, 0x5B, 0x25, 0xAF, 0xF3, 0xEB, 0x5C, 0xED, 0x87,
-        0x26, 0xE6, 0x5A, 0x2B, 0x16, 0x0F, 0xAE, 0x20, 0xB5, 0x67, 0x87, 0xC4, 0x2F, 0x30, 0x70, 0x8A,
-        0x72, 0x5B, 0xC9, 0x65, 0xBE, 0xA6, 0x54, 0x07, 0x8D, 0xD7, 0xE5, 0x3B, 0xC2, 0x45, 0xA7, 0xEE,
-        0xF6, 0x17, 0x5B, 0xD6, 0xB6, 0xD2, 0x5A, 0xCF, 0x38, 0xB2, 0x4D, 0x48, 0x15, 0x62, 0xCF, 0x25,
-        0xB9, 0xEC, 0x12, 0xF2, 0x1E, 0x39, 0xE8, 0xC5, 0x58, 0xC1, 0x58, 0x7D, 0x9E, 0x18, 0x44, 0x49,
-        0x74, 0xC4, 0xC3, 0x4C, 0x77, 0x2A, 0x14, 0x22, 0x33, 0xB9, 0xB7, 0x0F, 0xF2, 0x35, 0x20, 0xB1,
-        0x97, 0xA4, 0x8A, 0x3E, 0x05, 0x2C, 0x1D, 0xE3, 0x29, 0xBB, 0x39, 0xDE, 0xE2, 0xB7, 0x80, 0x59,
-        0x32, 0x82, 0xC1, 0x1A, 0xF3, 0xB8, 0xD8, 0xD8, 0xB5, 0xBB, 0x2A, 0xFB, 0x01, 0x9F, 0x60, 0x5A,
-        0x90, 0x7E, 0x2B, 0x23, 0x6E, 0xB4, 0xD2, 0x8D, 0x9B, 0x79, 0x5C, 0x0D, 0xB1, 0x27, 0x19, 0x66,
-        0xD9, 0xBA, 0xD4, 0x53, 0x73, 0x17, 0x9C, 0xE2, 0x23, 0xC6, 0xE7, 0xC3, 0x9C, 0xB0, 0xD5, 0x8D,
-        0x91, 0x20, 0x06, 0xCA, 0xDC, 0x57, 0x8C, 0xCF, 0x06, 0x75, 0xE8, 0xFB, 0x47, 0x25, 0xEC, 0x2E,
-        0x74, 0x20, 0x42, 0x5F, 0x14, 0xE1, 0xA3, 0x1B, 0x94, 0x72, 0xCA, 0x48, 0x75, 0x57, 0x9A, 0x04,
-        0xC0, 0xB0, 0x94, 0x23, 0x80, 0x93, 0x7C, 0xB0, 0xA2, 0x0F, 0xDB, 0xE1, 0x8C, 0x66, 0xFB, 0x0F,
-        0x30, 0x08, 0x3B, 0x09, 0x25, 0xBE, 0xD4, 0xAC, 0x3F, 0xFC, 0x9F, 0xD9, 0xA4, 0x7B, 0xA9, 0x59,
-        0x40, 0x58, 0x7C, 0x3C, 0xEC, 0x88, 0x02, 0xD7, 0x8B, 0x02, 0xEB, 0xF1, 0xDA, 0xE7, 0x36, 0x08,
-        0xB9, 0x71, 0xA1, 0x65, 0xF0, 0xDF, 0xB1, 0x7A, 0xD5, 0x90, 0x72, 0xD8, 0x1D, 0xE0, 0x7E, 0xF2,
-        0x42, 0x87, 0x0E, 0x23, 0xC5, 0x10, 0x60, 0x24, 0x3E, 0x6B, 0xE5, 0x9D, 0x8C, 0x78, 0x3C, 0x65,
-        0xAA, 0x11, 0xE2, 0xF7, 0x51, 0xE5, 0x14, 0xA8, 0x00, 0xCF, 0x04, 0xE0, 0x28, 0x4C, 0xA6, 0xD6,
-        0x60, 0x2E, 0xC8, 0x4D, 0x16, 0xA1, 0x34, 0xCB, 0x32, 0x91, 0xEB, 0x8C, 0xA4, 0xA4, 0x9A, 0xE8,
-        0x52, 0xF7, 0x3F, 0x8D, 0xDE, 0x79, 0x85, 0x08, 0xB0, 0x81, 0x85, 0xF6, 0x45, 0xD3, 0x8D, 0x1F,
-        0xD0, 0x18, 0x11, 0xF3, 0x5C, 0x23, 0xCF, 0x16, 0xA6, 0xAD, 0x02, 0x81, 0xD3, 0xE4, 0xC3, 0x38,
-        0x3F, 0x24, 0x6B, 0x06, 0x84, 0x9C, 0x74, 0x50, 0xA7, 0xAF, 0x98, 0x75, 0x63, 0x30, 0x9F, 0x81,
-        0x09, 0x02, 0x03, 0x01, 0x00, 0x01
-    )
-
-    $machineId = if (-not [string]::IsNullOrWhiteSpace($env:COMPUTERNAME)) { $env:COMPUTERNAME } else { $machineName }
-    $profilePayload = "$($machineName.Trim().ToUpperInvariant())|$procCount|$osArch|$machineId|$primaryMac"
-    $hmac = New-Object System.Security.Cryptography.HMACSHA256 (,$officialRootPubKey)
-    try {
-        $hmacBytes = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($profilePayload))
-    } finally {
-        $hmac.Dispose()
+    if (-not [string]::IsNullOrWhiteSpace($ScriptRoot)) {
+        $searchPaths.Add((Join-Path $ScriptRoot "Abodi.exe"))
+        $searchPaths.Add((Join-Path $ScriptRoot "win\Abodi.exe"))
+        $searchPaths.Add((Join-Path $ScriptRoot "Abodi.dll"))
     }
-    $arkHex = ([System.BitConverter]::ToString($hmacBytes) -replace '-', '').ToUpperInvariant()
-    $arkFp = "ARK-FP-$($arkHex.Substring(0,8))-$($arkHex.Substring(8,8))-$($arkHex.Substring(16,8))"
+    if (-not [string]::IsNullOrWhiteSpace($BinarySourceDir)) {
+        $searchPaths.Add((Join-Path $BinarySourceDir "Abodi.exe"))
+        $searchPaths.Add((Join-Path $BinarySourceDir "Abodi.dll"))
+    }
+
+    $arkFp = Resolve-AbodiBinaryFingerprint -CandidatePaths $searchPaths.ToArray()
+    if ([string]::IsNullOrWhiteSpace($arkFp)) {
+        $arkFp = "(Available after binary install — run: Abodi.exe --fingerprint)"
+    }
 
     $cpuTopology = if ($physCores -ne $procCount) {
         "$physCores Cores / $procCount Logical Threads, $osArch"
@@ -549,9 +519,9 @@ function Get-AbodiNodeFootprint {
 
     return @{
         ArkFingerprint   = $arkFp
-        AbodiFingerprint = $abodiHwFp
-        CombinedId       = "$arkFp ($abodiHwFp)"
-        HardwareSummary  = "$cpuModel ($cpuTopology) | $totalRamMB MB ($totalRamGB GB) RAM | $diskTopology | MAC: $primaryMac"
+        AbodiFingerprint = $arkFp
+        CombinedId       = $arkFp
+        HardwareSummary  = "$cpuModel ($cpuTopology) | $totalRamMB MB ($totalRamGB GB) RAM | $diskTopology"
     }
 }
 
@@ -669,7 +639,7 @@ if (-not [string]::IsNullOrWhiteSpace($NodeCode)) {
 Write-Info "Validating Aarkam V2 Ecosystem Version Compatibility Matrix:"
 Write-Host "  • Aarkam Abodi Node Daemon   : v$AbodiReleaseVersion-GA (V-$AbodiReleaseVersion) | Service: $ServiceName" -ForegroundColor Gray
 Write-Host "  • Aarkam Rokka Coordinator   : >= v$RequiredRokkaMinVersion (Rokka.Contracts $RequiredRokkaMinVersion, mTLS :57774)" -ForegroundColor Gray
-Write-Host "  • Aarkam Kdouja SAT Daemon   : v$RequiredKdoujaSatVersion (kdoujad :57771) | Mode: $StorageMode" -ForegroundColor Gray
+Write-Host "  • Aarkam Kdouja SAT Daemon   : v$RequiredKdoujaSatVersion (kdoujad :57777 | :7777) | Mode: $StorageMode" -ForegroundColor Gray
 Write-Host "  • Aarkam.Kdouja.SDK Suite    : v$RequiredKdoujaSdkVersion (Primitives v$RequiredKdoujaPrimVersion, Engine v2.0.0)" -ForegroundColor Gray
 Write-Host "  • Aarkam AM Fleet CLI        : >= v$RequiredAmCliMinVersion" -ForegroundColor Gray
 Write-Host "  • Zero-Trust SPIFFE Domain   : spiffe://$TrustDomain/node/$NodeCode" -ForegroundColor Gray
@@ -1106,6 +1076,21 @@ if (-not [string]::IsNullOrWhiteSpace($MasterKeyFile)) {
     $agentConfigMap["MasterKeyFile"] = $MasterKeyFile.Trim()
 }
 
+$installedLicenseBundlePath = ""
+if (-not [string]::IsNullOrWhiteSpace($LicenseFile)) {
+    if (-not (Test-Path $LicenseFile -PathType Leaf)) {
+        Write-Err "Kdouja license activation bundle not found: '$LicenseFile'"
+        exit 1
+    }
+    if (-not (Test-Path $SecurityDir)) {
+        New-Item -ItemType Directory -Path $SecurityDir -Force | Out-Null
+    }
+    $licenseLeaf = Split-Path -Path $LicenseFile -Leaf
+    $installedLicenseBundlePath = Join-Path $SecurityDir $licenseLeaf
+    Copy-Item -Path $LicenseFile -Destination $installedLicenseBundlePath -Force
+    Write-Ok "Staged Kdouja activation bundle to '$installedLicenseBundlePath'."
+}
+
 $prodConfig = @{
     SerilogConfig = @{
         MinimumLevel = "Information"
@@ -1157,6 +1142,7 @@ $prodConfig = @{
             EnableDirectIO = $directIoBool
             PageSizeBytes = 4096
             EnableWalFsync = $true
+            LicenseBundlePath = $installedLicenseBundlePath
         }
         Standalone = @{
             Endpoint = $KdoujaEndpoint
@@ -1192,6 +1178,56 @@ if (-not $SkipFirewall.IsPresent) {
         New-NetFirewallRule -DisplayName $ruleNameRest -Direction Inbound -Protocol TCP -LocalPort 57776 -Action Allow -Profile Any | Out-Null
     }
     Write-Ok "Windows Defender Firewall rules configured."
+}
+
+# ------------------------------------------------------------------------------
+# Step 7.5: Verify / Provision Coordinator Hostname Resolution
+# ------------------------------------------------------------------------------
+try {
+    $rokkaUri = [System.Uri]$RokkaUrl
+    $rokkaHost = $rokkaUri.Host
+    $rokkaPort = if ($rokkaUri.Port -gt 0) { $rokkaUri.Port } else { 57774 }
+    $ipParsed = $null
+    $isIpOrLocal = [string]::Equals($rokkaHost, "localhost", [System.StringComparison]::OrdinalIgnoreCase) -or [System.Net.IPAddress]::TryParse($rokkaHost, [ref]$ipParsed)
+
+    if (-not $isIpOrLocal) {
+        $hostResolves = $false
+        try {
+            $addrs = [System.Net.Dns]::GetHostAddresses($rokkaHost)
+            if ($addrs -and $addrs.Count -gt 0) { $hostResolves = $true }
+        } catch { }
+
+        if (-not $hostResolves) {
+            $localCoordUp = $false
+            try {
+                $tcp = New-Object System.Net.Sockets.TcpClient
+                $t = $tcp.ConnectAsync("127.0.0.1", $rokkaPort)
+                if ($t.Wait(1000) -and $tcp.Connected) { $localCoordUp = $true }
+                $tcp.Dispose()
+            } catch { }
+
+            if (-not $SkipHostsEntry.IsPresent -and $localCoordUp -and $rokkaHost.EndsWith(".aarkam", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $hostsPath = Join-Path $env:SystemRoot "System32\drivers\etc\hosts"
+                $existingHostsText = Get-Content -Path $hostsPath -Raw -ErrorAction SilentlyContinue
+                if ($existingHostsText -notmatch "(?im)^\s*[^#\r\n]+\b$([Regex]::Escape($rokkaHost))\b") {
+                    $entryLine = "127.0.0.1 $rokkaHost # Aarkam Rokka Coordinator"
+                    $prefix = if ($existingHostsText -and -not $existingHostsText.EndsWith("`n")) { "`r`n" } else { "" }
+                    Add-Content -Path $hostsPath -Value "$prefix$entryLine" -Encoding Ascii
+                    & ipconfig /flushdns | Out-Null
+                    Write-Ok "Detected local Rokka Coordinator on 127.0.0.1:$rokkaPort; added hosts entry ($entryLine) and flushed DNS cache."
+                }
+            } else {
+                Write-Warn "Coordinator hostname '$rokkaHost' does not currently resolve in DNS or hosts."
+                Write-Warn "Aarkam.Abodi will skip heartbeats (node stays Offline) until you either:"
+                Write-Warn "  1. Add '<COORDINATOR_IP> $rokkaHost' to C:\Windows\System32\drivers\etc\hosts (or internal DNS) and run 'Restart-Service Aarkam.Abodi', OR"
+                Write-Warn "  2. Re-run install-abodi.ps1 with -RokkaUrl 'https://<COORDINATOR_IP>:$rokkaPort'."
+            }
+        } else {
+            Write-Ok "Verified Coordinator hostname resolution for '$rokkaHost'."
+        }
+    }
+} catch {
+    Write-Warn "Could not verify Coordinator hostname resolution for '$RokkaUrl': $($_.Exception.Message)"
 }
 
 # ------------------------------------------------------------------------------
@@ -1255,6 +1291,7 @@ if ($shouldStart -and ((Test-Path $exePath) -or (Test-Path $dllPath))) {
     Write-Warn "Abodi binaries are not yet in $InstallDir. Copy binaries and run: Start-Service -Name '$ServiceName'"
 }
 
+$nodeFootprint = Get-AbodiNodeFootprint -HwSpecs $hwSpecs
 Write-Host ""
 Write-Host "==============================================================================" -ForegroundColor Green
 Write-Host " Rokka Abodi Node Agent (v$AbodiReleaseVersion-GA) Installation Complete (Windows x64)" -ForegroundColor Green

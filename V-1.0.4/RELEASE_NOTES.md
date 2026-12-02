@@ -1,4 +1,4 @@
-﻿# Abodi Sovereign Hardware Diagnostics & Storage Node Agent
+# Abodi Sovereign Hardware Diagnostics & Storage Node Agent
 # Official Production Release Notes — Version `v1.0.4-GA` (`V-1.0.4`)
 
 | Release Metadata | Specification |
@@ -9,7 +9,7 @@
 | **Target Runtime** | `.NET 10.0` (Self-Contained Single-File Native Binaries & OCI Container) |
 | **Architectural Role** | Rokka-Native Storage Node Gateway, Hardware Telemetry Harvester & Predictive Maintenance Engine |
 | **Storage Engine Integration** | Dual-Mode **Kdouja SAT** (`Embedded` In-Process & `Standalone` `kdoujad` Daemon via `Aarkam.Kdouja.SDK v1.0.1`) |
-| **Upstream Coordinator** | **Aarkam Rokka** Distributed Storage Coordinator (`v1.0.2+`, gRPC/REST over Zero-Trust mTLS `:57774`) |
+| **Upstream Coordinator** | **Aarkam Rokka** Distributed Storage Coordinator (`v1.0.3-GA` / `v1.0.2+`, gRPC/REST over Zero-Trust mTLS `:57774`) |
 | **Compliance & Security** | Saudi NCA ECC-2:2024, NCA CSCC-1:2023, FIPS 140-3, Zero-Trust SPIFFE mTLS (`ECDSA P-256`) |
 | **Supported Platforms** | Linux `x86_64` (Ubuntu 22.04/24.04 LTS, Debian 12+, RHEL/Rocky/Alma 9+), Windows Server `x64` (2022/2025), Docker & Kubernetes |
 
@@ -43,13 +43,13 @@ Always deploy matching, validated versions across the Aarkam V2 Sovereign Storag
 | Component / Package | Valid Version | Image / Package Identifier | Architectural Role |
 | :--- | :---: | :--- | :--- |
 | **Aarkam Abodi Daemon** | **`v1.0.4` (`V-1.0.4`)** | `aarkam/aarkam.abodi:v1.0.4` | Node Diagnostics, Telemetry, Zero-Trust mTLS Gateway & Placement Agent |
-| **Aarkam Kdouja SAT Daemon** | **`v1.0.2`** | `aarkam/aarkam.kdouja:v1.0.2` | Standalone LSM-Tree & Direct I/O Block Storage Daemon (`kdoujad` on `:57771`) |
-| **`Aarkam.Kdouja.SDK`** | **`1.0.1`** | NuGet: `Aarkam.Kdouja.SDK` | Unified .NET 8/10 SDK abstracting Embedded & Standalone Kdouja modes |
-| **`Aarkam.Kdouja.SDK.Embedded`** | **`1.0.1`** | NuGet: `Aarkam.Kdouja.SDK.Embedded` | In-process Kdouja engine provider for Abodi & Rokka |
-| **`Aarkam.Kdouja.SDK.Remote`** | **`1.0.1`** | NuGet: `Aarkam.Kdouja.SDK.Remote` | Standalone gRPC client provider for `kdoujad`, Rokka & Abodi |
-| **`Aarkam.Kdouja.SDK.AspNetCore`** | **`1.0.1`** | NuGet: `Aarkam.Kdouja.SDK.AspNetCore` | ASP.NET Core `IHealthCheck` integration (`/healthz/kdouja`) |
+| **Aarkam Kdouja SAT Daemon** | **`v1.0.4`** | `aarkam/aarkam.kdouja:v1.0.4` | Standalone LSM-Tree & Direct I/O Block Storage Daemon (`kdoujad` on `:57777` mTLS / `:7777` local) |
+| **`Aarkam.Kdouja.SDK`** | **`1.0.5`** | NuGet: `Aarkam.Kdouja.SDK` | Unified .NET 8/10 SDK abstracting Embedded & Standalone Kdouja modes |
+| **`Aarkam.Kdouja.SDK.Embedded`** | **`1.0.5`** | NuGet: `Aarkam.Kdouja.SDK.Embedded` | In-process Kdouja engine provider for Abodi & Rokka |
+| **`Aarkam.Kdouja.SDK.Remote`** | **`1.0.5`** | NuGet: `Aarkam.Kdouja.SDK.Remote` | Standalone gRPC client provider for `kdoujad`, Rokka & Abodi |
+| **`Aarkam.Kdouja.SDK.AspNetCore`** | **`1.0.5`** | NuGet: `Aarkam.Kdouja.SDK.AspNetCore` | ASP.NET Core `IHealthCheck` integration (`/healthz/kdouja`) |
 | **`Aarkam.Kdouja.Primitives`** | **`1.0.6`** | NuGet: `Aarkam.Kdouja.Primitives` | Low-level zero-allocation buffers, CRC32 checksums, and Direct I/O primitives |
-| **Aarkam Rokka Coordinator** | **`v1.0.2+` (`v2.1`)** | `Rokka.Common` / `Rokka.Contracts` / `Rokka.Client` `1.0.2` | Distributed Consensus Coordinator, Node CA (`EnrollNode`), Placement & Erasure Coding |
+| **Aarkam Rokka Coordinator** | **`v1.0.3-GA`** (`v1.0.2+`) | `aarkam/aarkam.rokka:v1.0.3` (`Rokka.Contracts 1.0.2+`) | Distributed Consensus Coordinator, Node CA (`EnrollNode`), Placement & Erasure Coding |
 | **Aarkam Ahmodi Core** | **`1.0.1`** | NuGet: `Aarkam.Ahmodi` / `Aarkam.Ahmodi.Abstractions` | Shared core contracts and primitives used by Rokka |
 
 ---
@@ -154,8 +154,8 @@ All native release bundles are self-contained, single-file `.NET 10.0` distribut
 
 | Artifact | Platform | Size | Verified SHA-256 Checksum |
 | :--- | :--- | :---: | :--- |
-| **`abodi-v1.0.4-linux-x64.zip`** | Linux `x86_64` | `48.22 MB` | `c11bd1d974c8e6ae739373e576e5e2f91cc274527cee273cc469d7e31b735a1a` |
-| **`abodi-v1.0.4-win-x64.zip`** | Windows Server `x64` | `49.01 MB` | `efae17e40ed5ce29d3ffd5b2ac1cfd5cbc439cce98d7faf572d3666537f523fe` |
+| **`abodi-v1.0.4-linux-x64.zip`** | Linux `x86_64` | `48.77 MB` | `a224ad34463c0fbaa1023e9748c1b0fe5af443252018ce6780e0e34634a83fa6` |
+| **`abodi-v1.0.4-win-x64.zip`** | Windows Server `x64` | `49.57 MB` | `17ccdc7c3ba31ffdcbd3f5711c269e997474fbc6104af5bbd6fc240438ada44c` |
 | **`aarkam/aarkam.abodi:v1.0.4`** | Docker (`linux/amd64`) | Ubuntu 24.04 Noble | Includes `smartmontools`, `nvme-cli`, `lm-sensors`, `pciutils`, `dmidecode`, `iproute2`, `ethtool`, `libsqlite3-0` |
 
 Verify downloaded archives before installation:
@@ -171,6 +171,10 @@ Get-FileHash .\abodi-v1.0.4-win-x64.zip -Algorithm SHA256
 
 ## 7. Deployment & Upgrade Runbook
 
+> [!IMPORTANT]
+> **Coordinator Hostname Resolution (`rokka-coordinator.aarkam`):**
+> `install-abodi.ps1`, `install-abodi.sh`, and `docker-compose.yml` default to `https://rokka-coordinator.aarkam:57774`, which is **not** automatically added to DNS or the OS `hosts` file. Before starting `Aarkam.Abodi`, either configure internal DNS, add `<COORDINATOR_IP> rokka-coordinator.aarkam` (or `127.0.0.1` on a single host) to `C:\Windows\System32\drivers\etc\hosts` / `/etc/hosts`, or pass an explicit Coordinator IP via `-RokkaUrl` / `--rokka-url`. Without resolution, Abodi skips heartbeats and the node is marked `Offline` by Rokka after 30 seconds. See [`docs/INSTALLATION_GUIDE.md`](docs/INSTALLATION_GUIDE.md#41-mandatory-coordinator-hostname-resolution-rokka-coordinatoraarkam).
+
 ### 7.1 Docker Compose Deployment (Embedded vs. Standalone `kdoujad`)
 
 #### Option A: Embedded Mode (Single Container — Default)
@@ -185,12 +189,12 @@ KDOUJA_MODE=Standalone docker compose --profile standalone up -d
 
 ### 7.2 Bare-Metal Linux Deployment (`systemd` — Service: `Aarkam.Abodi`)
 ```bash
-sudo mkdir -p /opt/aarkam/abodi
-sudo unzip abodi-v1.0.4-linux-x64.zip -d /opt/aarkam/abodi
-sudo chmod +x /opt/aarkam/abodi/Abodi /opt/aarkam/abodi/install-abodi.sh
+sudo mkdir -p /opt/rokka/abodi
+sudo unzip abodi-v1.0.4-linux-x64.zip -d /opt/rokka/abodi
+sudo chmod +x /opt/rokka/abodi/Abodi /opt/rokka/abodi/install-abodi.sh
 
 # Omit --node-code to reuse appsettings.json or auto-generate a 15-char XXXX-XXXX-XXXXX code
-sudo /opt/aarkam/abodi/install-abodi.sh \
+sudo /opt/rokka/abodi/install-abodi.sh \
   --rokka-url "https://rokka-coordinator.aarkam:57774" \
   --enrollment-token "ET1.YOUR_SINGLE_USE_TOKEN" \
   --storage-dir "/mnt/nvme_data01/rokka_storage"
@@ -228,4 +232,4 @@ curl -s http://127.0.0.1:7776/healthz/kdouja
 | **`7775`** | Loopback | gRPC / HTTP/2 | `127.0.0.1` | Loopback Only | Local intra-host gRPC loopback (used by `TelemetryMetricsWorker` write-lock gate) |
 | **`7776`** | Loopback | HTTP / REST | `127.0.0.1` | Loopback Only | Local host liveness (`/api/v1/health/ping`) and Kdouja health check (`/healthz/kdouja`) |
 | **`57774`** | Outbound | gRPC & HTTPS | Rokka Host | **mTLS (`spiffe://aarkam.cluster/node/*`)** | Upstream Rokka Coordinator enrollment, heartbeats, manifests, and telemetry drain |
-| **`57771`** | Loopback / Internal | gRPC / HTTP/2 | `127.0.0.1` / Sidecar | Internal Only | Standalone `kdoujad` (`Aarkam.Kdouja.SAT`) daemon port when `Kdouja:Mode=Standalone` |
+| **`57777` / `7777`** | Loopback / Internal | gRPC / HTTP/2 | `127.0.0.1` / Sidecar | Internal / mTLS | Standalone `kdoujad` (`Aarkam.Kdouja.SAT v1.0.4`) daemon ports (`57777` mTLS / `7777` local) when `Kdouja:Mode=Standalone` |
