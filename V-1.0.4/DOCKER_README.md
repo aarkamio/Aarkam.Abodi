@@ -8,7 +8,7 @@
 [![Version](https://img.shields.io/badge/version-v1.0.4--GA-blue.svg?style=for-the-badge&logo=semver)](https://github.com/aarkamio/Aarkam)
 [![Docker Image](https://img.shields.io/badge/docker-aarkam%2Faarkam.abodi%3Av1.0.4-2496ED.svg?style=for-the-badge&logo=docker)](https://hub.docker.com/r/aarkam/aarkam.abodi)
 [![Kdouja SAT](https://img.shields.io/badge/Kdouja%20SAT-v1.0.2%20%7C%20SDK%20v1.0.1-purple.svg?style=for-the-badge)](https://hub.docker.com/r/aarkam/aarkam.kdouja)
-[![Rokka Fabric](https://img.shields.io/badge/Rokka%20Coordinator-v1.0.2%2B%20(%3A57774)-008080.svg?style=for-the-badge)]()
+[![Rokka Fabric](https://img.shields.io/badge/Rokka%20Coordinator-v1.0.3--GA%20(%3A57774)-008080.svg?style=for-the-badge)]()
 [![Target OS](https://img.shields.io/badge/platform-Linux%20x64%20%7C%20Windows%20x64-333333.svg?style=for-the-badge&logo=linux)](https://github.com/aarkamio/Aarkam)
 [![Compliance](https://img.shields.io/badge/compliance-NCA%20ECC--2%3A2024%20%7C%20FIPS%20140--3-darkgreen.svg?style=for-the-badge)](https://github.com/aarkamio/Aarkam)
 
@@ -33,10 +33,10 @@ Ensure your container tags and NuGet dependencies match the validated **Aarkam V
 | Component | Valid Version / Tag | Container Image / NuGet Package | Port(s) | Role in Container Stack |
 | :--- | :---: | :--- | :---: | :--- |
 | **Aarkam Abodi** | **`v1.0.4`** (`latest`) | `aarkam/aarkam.abodi:v1.0.4` | `57775`, `57776`, `7775`, `7776` | Primary Node Daemon, Rokka mTLS Gateway & Hardware Telemetry Agent |
-| **Aarkam Kdouja SAT** | **`v1.0.2`** (`latest`) | `aarkam/aarkam.kdouja:v1.0.2` | `57771` *(internal)* | Standalone LSM-Tree & Direct I/O Block Daemon (`kdoujad` sidecar) |
-| **`Aarkam.Kdouja.SDK`** | **`1.0.1`** | `Aarkam.Kdouja.SDK` (+ `.Embedded`, `.Remote`, `.AspNetCore`) | — | Unified .NET 10 SDK embedded in Abodi `v1.0.4` for Dual-Mode Kdouja |
+| **Aarkam Kdouja SAT** | **`v1.0.4`** (`latest`) | `aarkam/aarkam.kdouja:v1.0.4` | `57777` / `7777` *(internal)* | Standalone LSM-Tree & Direct I/O Block Daemon (`kdoujad` sidecar) |
+| **`Aarkam.Kdouja.SDK`** | **`1.0.5`** | `Aarkam.Kdouja.SDK` (+ `.Embedded`, `.Remote`, `.AspNetCore`) | — | Unified .NET 10 SDK embedded in Abodi `v1.0.4` for Dual-Mode Kdouja |
 | **`Aarkam.Kdouja.Primitives`** | **`1.0.6`** | `Aarkam.Kdouja.Primitives` | — | Zero-allocation Direct I/O buffers & CRC32 parity primitives |
-| **Aarkam Rokka Coordinator** | **`v1.0.2+`** (`v2.1`) | `Rokka.Coordinator` (`Rokka.Contracts 1.0.2`) | `57774` | Cluster Consensus Coordinator, Node CA, Erasure Coding & Placement |
+| **Aarkam Rokka Coordinator** | **`v1.0.3-GA`** (`v1.0.2+`) | `aarkam/aarkam.rokka:v1.0.3` (`Rokka.Contracts 1.0.2+`) | `57774` | Cluster Consensus Coordinator, Node CA, Erasure Coding & Placement |
 
 ### Supported `aarkam/aarkam.abodi` Container Tags
 
@@ -68,14 +68,14 @@ Ensure your container tags and NuGet dependencies match the validated **Aarkam V
 │  • Split-Brain Epoch Fencing (PrepareEpoch -> topology_epoch.state)        │
 │  • Local AES-256-GCM Envelope KMS (GenerateDataKey / DecryptDataKey)       │
 │  • Non-OS Drive Qualification (StorageDirectoryResolver + SMART Gate)      │
-│  • Aarkam.Kdouja.SDK v1.0.1 + Health Check (/healthz/kdouja)               │
+│  • Aarkam.Kdouja.SDK v1.0.5 + Health Check (/healthz/kdouja)               │
 └──────────────────────┬───────────────────────────────┬─────────────────────┘
                        │                               │
      Kdouja__Mode=Embedded (Default)         Kdouja__Mode=Standalone (--profile standalone)
-                       │                               │ Internal gRPC (http://kdoujad:57771)
+                       │                               │ Internal gRPC (http://kdoujad:7777)
                        ▼                               ▼
      ┌──────────────────────────────────┐    ┌──────────────────────────────────┐
-     │ In-Process Kdouja Engine         │    │ aarkam/aarkam.kdouja:v1.0.2      │
+     │ In-Process Kdouja Engine         │    │ aarkam/aarkam.kdouja:v1.0.4      │
      │ (Aarkam.Kdouja.SDK.Embedded)     │    │ (abodi-kdoujad Sidecar Container)│
      │ • Direct I/O PageStore           │    │ • Standalone kdoujad Daemon      │
      │ • Writes to /var/lib/aarkam/     │    │ • LSM-Tree + AES-256 WAL         │
@@ -85,18 +85,18 @@ Ensure your container tags and NuGet dependencies match the validated **Aarkam V
 
 ### 3.1 How Abodi Works with Kdouja SAT (Dual-Mode)
 - **Mode 1 — Embedded Mode (`Kdouja__Mode=Embedded`, Default):**
-  - Uses `Aarkam.Kdouja.SDK.Embedded` (`1.0.1`) and `PageStore` in-process inside the `abodi` container.
+  - Uses `Aarkam.Kdouja.SDK.Embedded` (`1.0.5`) and `PageStore` in-process inside the `abodi` container.
   - Bypasses the Linux kernel page cache (`O_DIRECT` when `EnableDirectIO=true`) and writes 256 MB pre-allocated segment files (`segment_*.aarkam`) directly to `/var/lib/aarkam/storage`.
   - Ideal for single-container edge deployments and standard storage nodes.
 - **Mode 2 — Standalone Sidecar Mode (`Kdouja__Mode=Standalone`):**
-  - Uses `Aarkam.Kdouja.SDK.Remote` (`1.0.1`) inside `abodi` to communicate with the **`aarkam/aarkam.kdouja:v1.0.2` (`kdoujad`)** container on port `57771`.
+  - Uses `Aarkam.Kdouja.SDK.Remote` (`1.0.5`) inside `abodi` to communicate with the **`aarkam/aarkam.kdouja:v1.0.4` (`kdoujad`)** container on port `7777` (or `57777` mTLS).
   - `kdoujad` owns the LSM-Tree (`KeyValueEngine`), AES-256 encrypted Write-Ahead Log (WAL), SIMD xxHash64 Bloom filters, background SSTable compaction, and Direct I/O `PageStore` blocks.
   - `abodi` remains the sole externally exposed container (`57775`/`57776`), shielding `kdoujad` behind Zero-Trust mTLS authentication, Rokka epoch fencing, and hardware health gating.
 
 ### 3.2 How Abodi Works with Rokka Coordinator
 - **Strict Control Hierarchy:** External tools (`Aarkam.IO`, `AM CLI`) never connect directly to `Abodi` or `Kdouja`; they communicate strictly with **Rokka Coordinator (`:57774`)**.
 - **Zero-Trust Onboarding & Rotation:**
-  1. Administrator generates a single-use token on Rokka: `am node token create --node-id <NodeCode> --role storage-node`.
+  1. Administrator generates a single-use token on Rokka: `am node token create --node-code <NodeCode> --tier "SAT"`.
   2. On first boot, Abodi generates an on-node ECDSA P-256 private key in `/var/lib/aarkam/security/node-identity.key` (`0600`), submits a PKCS#10 CSR to Rokka, persists the signed X.509 certificate (`node-identity.crt`), and **permanently deletes** the bootstrap token.
   3. `CertificateRotationWorker` automatically renews the certificate at **$70\% \pm 5\%$ of lifetime** and hot-swaps active gRPC channels in `StorageNodeWorker` with zero downtime.
 - **Continuous Health-Qualified Placement & Quarantine:**
@@ -112,6 +112,10 @@ Ensure your container tags and NuGet dependencies match the validated **Aarkam V
 > 1. **Persist `/var/lib/aarkam/security` on the Host:** Because Rokka enrollment tokens (`ET1.*`) are **single-use**, Abodi consumes the token on first boot and saves `node-identity.key` + `node-identity.crt` into `/var/lib/aarkam/security`. Always mount this path to a persistent host volume so container restarts/upgrades reuse the enrolled mTLS identity.
 > 2. **Grant Hardware Device Access (`SYS_RAWIO` + `SYS_ADMIN`):** Required so `smartctl` and `nvme-cli` inside the container can read physical NVMe/SATA S.M.A.R.T. registers via `/dev` and `/sys`.
 > 3. **Outbox Free Space Guard:** Ensure the host volume backing `/var/lib/aarkam/outbox` has **$> 10\text{ GB}$ free space** (Abodi enforces a 10 GB disk exhaustion guard on the SQLite WAL outbox).
+> 4. **Coordinator Hostname Resolution (`rokka-coordinator.aarkam`):** `rokka-coordinator.aarkam` is **not** automatically resolvable inside Docker containers (setting `hostname: rokka-coordinator.aarkam` on the Rokka container does not register it in DNS). You must either:
+>    - Point `AgentConfiguration__RokkaUrl` and `Storage__CoordinatorAddress` to a reachable Coordinator IP or shared-network service name (e.g., `https://10.20.0.10:57774` or `https://aarkam-rokka:57774`), **or**
+>    - Map the hostname via `extra_hosts` in `docker-compose.yml` (e.g., `rokka-coordinator.aarkam:host-gateway` or `rokka-coordinator.aarkam:<COORDINATOR_IP>`) / `--add-host=rokka-coordinator.aarkam:<COORDINATOR_IP>` in `docker run`.
+>    - Without valid resolution, Abodi skips all heartbeats and the node is evicted to `Offline` by Rokka after 30 seconds.
 
 ---
 
@@ -176,7 +180,7 @@ services:
       - ABODI_API_KEY=${ABODI_API_KEY:-AARKAM_NODE_PROD_SECRET_KEY_CHANGE_ME}
       - Kdouja__Mode=${KDOUJA_MODE:-Embedded}
       - Kdouja__Embedded__BaseDirectory=/var/lib/aarkam/storage/kdouja
-      - Kdouja__Standalone__Endpoint=${KDOUJA_ENDPOINT:-http://kdoujad:57771}
+      - Kdouja__Standalone__Endpoint=${KDOUJA_ENDPOINT:-http://kdoujad:7777}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:7776/api/v1/health/ping"]
       interval: 30s
@@ -185,7 +189,7 @@ services:
       start_period: 10s
 
   kdoujad:
-    image: ${DOCKER_REGISTRY-}aarkam/aarkam.kdouja:v1.0.2
+    image: ${DOCKER_REGISTRY-}aarkam/aarkam.kdouja:v1.0.4
     profiles: ["standalone"]
     container_name: abodi-kdoujad
     restart: unless-stopped
@@ -195,7 +199,7 @@ services:
       - KDOUJA_BASE_DIRECTORY=/var/lib/kdouja
       - KDOUJA_ENABLE_DIRECT_IO=false
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:57771/healthz"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:7777/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -228,9 +232,11 @@ docker run -d \
   -p 57775:57775 \
   -p 57776:57776 \
   -p 7776:7776 \
+  --add-host=rokka-coordinator.aarkam:<COORDINATOR_IP> \
   -e ASPNETCORE_ENVIRONMENT=Production \
   -e AgentConfiguration__NodeCode="STORAGE-NODE-01" \
   -e AgentConfiguration__RokkaUrl="https://rokka-coordinator.aarkam:57774" \
+  -e Storage__CoordinatorAddress="https://rokka-coordinator.aarkam:57774" \
   -e ROKKA_IDENTITY_STORAGE_DIR="/var/lib/aarkam/security" \
   -e ROKKA_ENROLLMENT_TOKEN_FILE="/var/lib/aarkam/security/bootstrap-enrollment.token" \
   -e Storage__DataDirectory="/var/lib/aarkam/storage" \
@@ -262,7 +268,7 @@ docker run -d \
 | `Kdouja__Embedded__EnableDirectIO` | `false` (`true` on bare-metal NVMe) | Enables unbuffered hardware Direct I/O (`O_DIRECT` / `FILE_FLAG_NO_BUFFERING`). |
 | `Kdouja__Embedded__PageSizeBytes` | `4096` | Logical page block size in bytes. |
 | `Kdouja__Embedded__EnableWalFsync` | `true` | Forces hardware `fsync` on every WAL commit. |
-| `Kdouja__Standalone__Endpoint` | `"http://127.0.0.1:57771"` | gRPC endpoint of the standalone `kdoujad` daemon (`http://kdoujad:57771` in Docker Compose). |
+| `Kdouja__Standalone__Endpoint` | `"http://127.0.0.1:7777"` | gRPC endpoint of the standalone `kdoujad` daemon (`http://kdoujad:7777` in Docker Compose; `57777` for mTLS). |
 | `Kdouja__Standalone__EnableRetry` | `true` | Enables automatic gRPC retry resilience on transient connection failures to `kdoujad`. |
 | `Storage__DataDirectory` | `"abodi_data"` | Primary directory used by `PageStore` and `StorageDirectoryResolver`. |
 | `Storage__AllowOsPartition` | `false` (Prod) | Set to `true` (or `ABODI_ALLOW_OS_PARTITION=true`) in single-disk container/dev environments. |

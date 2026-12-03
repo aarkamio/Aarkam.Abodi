@@ -1,6 +1,6 @@
 services:
   abodi:
-    image: ${DOCKER_REGISTRY-}aarkam/aarkam.abodi:v1.0.4
+    image: ${DOCKER_REGISTRY-}aarkam/aarkam.abodi:v1.0.5
     build:
       context: .
       dockerfile: Dockerfile.release
@@ -13,9 +13,9 @@ services:
       - "/dev:/dev"
     ports:
       - "7776:7776"     # HTTP REST (Health & Local Diagnostics)
-      - "57776:57776"   # HTTPS REST (mTLS Control & Telemetry)
+      - "57776:57776"   # HTTPS REST (Control & Telemetry)
       - "7775:7775"     # gRPC Cleartext (Local Data Plane)
-      - "57775:57775"   # gRPC mTLS (Kdouja PageStore Data Plane)
+      - "57775:57775"   # gRPC mTLS (Data Plane)
     volumes:
       - abodi_security:/var/lib/aarkam/security
       - abodi_outbox:/var/lib/aarkam/outbox
@@ -26,11 +26,12 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - DOTNET_CLI_TELEMETRY_OPTOUT=1
-      - AgentConfiguration__NodeCode=NODE-CONTAINER-01
-      - ABODI_API_KEY=${ABODI_API_KEY:-AARKAM_NODE_PROD_SECRET_KEY_CHANGE_ME}
+      - AgentConfiguration__NodeCode=${ABODI_NODE_CODE:-NODE-0001-CONT1}
+      - AgentConfiguration__RokkaUrl=${ROKKA_COORDINATOR_URL:-https://rokka-coordinator.aarkam:57774}
+      - ABODI_API_KEY=${ABODI_API_KEY:?Set ABODI_API_KEY in .env or shell before starting Abodi}
       - Kdouja__Mode=${KDOUJA_MODE:-Embedded}
       - Kdouja__Embedded__BaseDirectory=/var/lib/aarkam/storage/kdouja
-      - Kdouja__Standalone__Endpoint=${KDOUJA_ENDPOINT:-http://kdoujad:57771}
+      - Kdouja__Standalone__Endpoint=${KDOUJA_ENDPOINT:-http://kdoujad:7777}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:7776/api/v1/health/ping"]
       interval: 30s
@@ -39,17 +40,18 @@ services:
       start_period: 10s
 
   kdoujad:
-    image: ${DOCKER_REGISTRY-}aarkam/aarkam.kdouja:v1.0.2
+    image: ${DOCKER_REGISTRY-}aarkam/aarkam.kdouja:v1.0.7
     profiles: ["standalone"]
     container_name: abodi-kdoujad
     restart: unless-stopped
     volumes:
       - abodi_storage:/var/lib/kdouja
     environment:
+      - KDOUJA_API_KEY=${KDOUJA_API_KEY:?Set KDOUJA_API_KEY in .env or shell before starting standalone kdoujad}
       - KDOUJA_BASE_DIRECTORY=/var/lib/kdouja
       - KDOUJA_ENABLE_DIRECT_IO=false
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:57771/healthz"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:7777/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

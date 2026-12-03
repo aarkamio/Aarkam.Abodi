@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Image Version Tag (e.g. 1.0.2)'
+        description: 'Image Version Tag (e.g. 1.0.5)'
         required: true
-        default: '1.0.2'
+        default: '1.0.5'
       release_tag:
-        description: 'GitHub Release Tag to fetch binary from (e.g. abodi-v1.0.2 or v1.0.2)'
+        description: 'GitHub Release Tag to fetch binary from (e.g. abodi-v1.0.5 or v1.0.5)'
         required: false
-        default: 'abodi-v1.0.2'
+        default: 'abodi-v1.0.5'
 
 permissions:
   contents: read
